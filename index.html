@@ -1070,17 +1070,17 @@
           </ul>
         </div>
         <div class="rules-box">
-          <div class="rules-box-title">4を引いた次のターン（例：Bの番）</div>
+          <div class="rules-box-title">4を引いた次のターン（例：Bの番・1連鎖）</div>
           <ul class="rules-list">
             <li><strong class="mono" style="color: var(--text);">1</strong>：自分（B）のライフ <strong style="color: var(--danger);">-2</strong></li>
             <li><strong class="mono" style="color: var(--text);">2</strong>：相手（A）のライフ <strong style="color: var(--success);">-2</strong></li>
             <li><strong class="mono" style="color: var(--text);">3</strong>：自分（B）のライフ <strong style="color: var(--danger);">-1</strong></li>
-            <li><strong class="mono" style="color: var(--text);">4</strong>：次の相手（A）の番の効果が全て <strong style="color: var(--warning);">-2</strong></li>
+            <li><strong class="mono" style="color: var(--text);">4</strong>：次の相手（A）の番の効果がさらに <strong style="color: var(--warning);">-2（累積 -3）</strong></li>
           </ul>
         </div>
       </div>
       <p class="rules-note">
-        ※ 4が連続するたびに次のターンの全効果がさらに -1 ずつ累積強化（-3, -4, ...）されます。1〜3が出て効果が適用されると連鎖はリセットされます。
+        ※ 4が連続するたびに追加補正が -1 → -2 → -3 → -4 … と増え、累積補正が -1 → -3 → -6 → -10 … と加速します（例：出目1の効果は -1 → -2 → -4 → -7 → -11 …）。1〜3が出て効果が適用されると連鎖はリセットされます。
       </p>
     </section>
 
@@ -1336,7 +1336,7 @@
                 <span class="die-face-badge mono">4</span>
                 <div class="effect-text">
                   <div id="effect-desc-4" class="effect-main">次の相手（プレイヤー B）の番の全効果</div>
-                  <div class="effect-note">次ターンへ連鎖強化</div>
+                  <div id="effect-sub-4" class="effect-note">次ターンへ連鎖強化</div>
                 </div>
               </div>
               <span id="effect-val-4" class="effect-val mono" style="color: var(--warning);">全て -1</span>
@@ -1378,7 +1378,7 @@
         lifeB: 10,
         currentTurn: 'A',
         turnNumber: 1,
-        penaltyStack: 0,
+        chainCount: 0,
         isRolling: false,
         autoPlay: false,
         soundEnabled: true,
@@ -1465,6 +1465,7 @@
         effectDesc3: document.getElementById('effect-desc-3'),
         effectSub3: document.getElementById('effect-sub-3'),
         effectDesc4: document.getElementById('effect-desc-4'),
+        effectSub4: document.getElementById('effect-sub-4'),
         effectVal1: document.getElementById('effect-val-1'),
         effectVal2: document.getElementById('effect-val-2'),
         effectVal3: document.getElementById('effect-val-3'),
@@ -1592,7 +1593,7 @@
         playTone(320 + Math.random() * 140, 0.04, 'sine', 0.04);
       }
 
-      function playOutcomeSound(roll, penalty, isWin) {
+      function playOutcomeSound(roll, chain, isWin) {
         if (isWin) {
           playTone(523.25, 0.14, 'triangle', 0.09, 0);
           playTone(659.25, 0.14, 'triangle', 0.09, 0.11);
@@ -1600,13 +1601,13 @@
           return;
         }
         if (roll === 4) {
-          const base = 360 + Math.min(penalty, 6) * 55;
+          const base = 360 + Math.min(chain, 6) * 55;
           playTone(base, 0.1, 'sawtooth', 0.05, 0);
           playTone(base * 1.25, 0.16, 'triangle', 0.07, 0.07);
         } else if (roll === 2) {
           playTone(460, 0.09, 'triangle', 0.08, 0);
           playTone(620, 0.12, 'triangle', 0.07, 0.06);
-        } else if (roll === 3 && penalty === 0) {
+        } else if (roll === 3 && chain === 0) {
           playTone(440, 0.12, 'sine', 0.05, 0);
         } else {
           playTone(220, 0.14, 'sawtooth', 0.06, 0);
@@ -1615,6 +1616,10 @@
       }
 
       // --- Helpers ---
+      function getChainPenalty(chain) {
+        return (chain * (chain + 1)) / 2;
+      }
+
       function clampLife(val) {
         const parsed = parseInt(val, 10);
         if (Number.isNaN(parsed)) return 10;
@@ -1677,7 +1682,7 @@
           ? (Math.random() < 0.5 ? 'A' : 'B')
           : config.first;
         state.turnNumber = 1;
-        state.penaltyStack = 0;
+        state.chainCount = 0;
         state.isRolling = false;
         state.autoPlay = false;
         state.winner = null;
@@ -1749,9 +1754,14 @@
           els.turnOwnerText.style.color = 'var(--text)';
         }
 
-        els.chainBadge.classList.toggle('active', state.penaltyStack > 0);
-        els.chainBadge.textContent = state.penaltyStack > 0
-          ? `4の連鎖 ×${state.penaltyStack} 発動中（全効果 -${state.penaltyStack}）`
+        const c = state.chainCount;
+        const p = getChainPenalty(c);
+        const nextStep = c + 1;
+        const nextPenalty = getChainPenalty(c + 1);
+
+        els.chainBadge.classList.toggle('active', c > 0);
+        els.chainBadge.textContent = c > 0
+          ? `4の連鎖 ×${c} 発動中（全効果 -${p}）`
           : '通常効果（補正なし）';
 
         // Effect table
@@ -1759,20 +1769,19 @@
         const opp = getOpponent(active);
         const activeName = getName(active);
         const oppName = getName(opp);
-        const k = state.penaltyStack;
 
         els.effectTableHeading.textContent = `${activeName} のターン効果（1D4）`;
-        els.effectTableSub.textContent = k > 0 ? `連鎖補正 -${k}` : '通常テーブル';
+        els.effectTableSub.textContent = c > 0 ? `連鎖×${c}（補正 -${p}）` : '通常テーブル';
 
         els.effectDesc1.textContent = `自分（${activeName}）のライフ`;
-        els.effectVal1.textContent = `-${1 + k}`;
+        els.effectVal1.textContent = `-${1 + p}`;
 
         els.effectDesc2.textContent = `相手（${oppName}）のライフ`;
-        els.effectVal2.textContent = `-${1 + k}`;
+        els.effectVal2.textContent = `-${1 + p}`;
 
         els.effectDesc3.textContent = `自分（${activeName}）のライフ`;
-        els.effectVal3.textContent = `-${k}`;
-        if (k === 0) {
+        els.effectVal3.textContent = `-${p}`;
+        if (p === 0) {
           els.effectSub3.textContent = 'ノーダメージ';
           els.effectVal3.style.color = 'var(--muted)';
         } else {
@@ -1781,7 +1790,12 @@
         }
 
         els.effectDesc4.textContent = `次の相手（${oppName}）の番の全効果`;
-        els.effectVal4.textContent = `全て -${1 + k}`;
+        els.effectSub4.textContent = c === 0
+          ? '次ターンへ連鎖強化'
+          : `次ターンへ連鎖強化（累積 -${nextPenalty}）`;
+        els.effectVal4.textContent = c === 0
+          ? '全て -1'
+          : `さらに -${nextStep}`;
 
         // Buttons
         const isCpuTurn = isPlaying && config.mode === 'cpu' && state.currentTurn === 'B';
@@ -1816,7 +1830,7 @@
         } else if (face === 2) {
           target.classList.add('hit-success');
         } else if (face === 3) {
-          target.classList.add(state.penaltyStack > 0 ? 'hit-danger' : 'hit-neutral');
+          target.classList.add(state.chainCount > 0 ? 'hit-danger' : 'hit-neutral');
         } else if (face === 4) {
           target.classList.add('hit-warning');
         }
@@ -1860,7 +1874,7 @@
               <div class="log-left">
                 <span class="mono" style="color: var(--muted);">T${entry.turn}</span>
                 <strong style="color: ${colorVar};">${escapeHtml(entry.actorName)}</strong>
-                <span class="log-roll-pill mono" style="${pillStyle}">🎲 ${entry.roll}${entry.penalty > 0 ? ` (連鎖×${entry.penalty})` : ''}</span>
+                <span class="log-roll-pill mono" style="${pillStyle}">🎲 ${entry.roll}${entry.chain > 0 ? ` (連鎖×${entry.chain})` : ''}</span>
                 <span>${escapeHtml(entry.summary)}</span>
               </div>
               <span class="mono" style="color: var(--muted);">A:${Math.max(0, entry.afterA)} / B:${Math.max(0, entry.afterB)}</span>
@@ -1903,7 +1917,8 @@
         const opp = getOpponent(actor);
         const actorName = getName(actor);
         const oppName = getName(opp);
-        const k = state.penaltyStack;
+        const c = state.chainCount;
+        const p = getChainPenalty(c);
 
         els.diceSvg.classList.remove('animate-dice-roll');
         els.diceValue.textContent = String(roll);
@@ -1914,27 +1929,31 @@
 
         let damagedPlayer = null;
         let dmg = 0;
-        let nextPenalty = 0;
+        let nextChain = 0;
         let summary = '';
 
         if (roll === 1) {
           damagedPlayer = actor;
-          dmg = 1 + k;
+          dmg = 1 + p;
           summary = `${actorName} のライフ -${dmg}`;
         } else if (roll === 2) {
           damagedPlayer = opp;
-          dmg = 1 + k;
+          dmg = 1 + p;
           summary = `${oppName} のライフ -${dmg}`;
         } else if (roll === 3) {
           damagedPlayer = actor;
-          dmg = k;
+          dmg = p;
           summary = dmg === 0
             ? `${actorName} のライフ -0（ノーダメージ）`
             : `${actorName} のライフ -${dmg}`;
         } else if (roll === 4) {
-          nextPenalty = k + 1;
-          if (nextPenalty > state.maxChain) state.maxChain = nextPenalty;
-          summary = `次の ${oppName} の番の効果が全て -${nextPenalty}`;
+          const step = c + 1;
+          nextChain = c + 1;
+          const nextPenalty = getChainPenalty(nextChain);
+          if (nextChain > state.maxChain) state.maxChain = nextChain;
+          summary = c === 0
+            ? `次の ${oppName} の番の効果が全て -1`
+            : `次の ${oppName} の番の効果がさらに -${step}（累積 -${nextPenalty}）`;
         }
 
         if (dmg > state.maxSingleDamage) {
@@ -1954,7 +1973,8 @@
           actor,
           actorName,
           roll,
-          penalty: k,
+          chain: c,
+          penalty: p,
           dmg,
           summary,
           afterA: state.lifeA,
@@ -1962,7 +1982,7 @@
         });
 
         const someoneDefeated = state.lifeA <= 0 || state.lifeB <= 0;
-        playOutcomeSound(roll, k, someoneDefeated);
+        playOutcomeSound(roll, c, someoneDefeated);
 
         els.lastResultMsg.textContent = `T${state.turnNumber} [${actorName}] 出目 ${roll} → ${summary}`;
 
@@ -1997,7 +2017,7 @@
         pendingTimerId = setTimeout(() => {
           pendingTimerId = null;
           state.currentTurn = opp;
-          state.penaltyStack = nextPenalty;
+          state.chainCount = nextChain;
           state.turnNumber += 1;
           state.isRolling = false;
           highlightEffectRow(null);
